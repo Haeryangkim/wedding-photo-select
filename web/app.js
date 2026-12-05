@@ -246,18 +246,44 @@ function fitOf(name) {
 function placeSlides() {
   slides.forEach((el, i) => { el.style.transform = `translateX(${(i - 1) * 100}%)`; });
 }
+// 이미지 캐시: 미리 불러온 사진을 기억해 두고(브라우저가 바로 그릴 수 있음), 썸네일 → 고화질 순으로 보여준다.
+// 슬롯(img)을 재사용하므로, 새 사진을 넣을 때 예전 사진이 남아 보이지 않게 즉시 썸네일로 바꾼다.
+// 빠르게 넘길 때 지나간 사진의 다운로드는 취소해서, 느린 회선에서도 지금 사진이 먼저 선명해지게 한다.
+const imgCache = new Map();          // url -> { im: Image, ok: bool }
+const viewURL = (n) => '/img/view/' + enc(n), thumbURL = (n) => '/img/thumb/' + enc(n);
+function preload(url) {
+  let c = imgCache.get(url);
+  if (!c) {
+    c = { im: new Image(), ok: false };
+    c.im.onload = () => { c.ok = true; if (url.startsWith('/img/view/')) onViewReady(url); };
+    c.im.decoding = 'async'; c.im.src = url; imgCache.set(url, c);
+    if (imgCache.size > 120) {       // 다 받은 것 중 오래된 것부터 정리
+      for (const [k, v] of imgCache) { if (v.ok && imgCache.size > 100) imgCache.delete(k); }
+    }
+  }
+  return c;
+}
+function onViewReady(url) {
+  slides.forEach((el) => {
+    if (el.dataset.name && viewURL(el.dataset.name) === url && !el.dataset.orig) el.querySelector('img').src = url;
+  });
+}
 function renderSlide(el, i) {
   const name = list[i];
   const img = el.querySelector('img');
   el.dataset.name = name || '';
   el.dataset.orig = '';
-  if (!name) { img.removeAttribute('src'); img.style.display = 'none'; return; }
+  if (!name) { el.dataset.shown = ''; img.removeAttribute('src'); img.style.display = 'none'; return; }
   img.style.display = '';
   const f = fitOf(name);
   img.style.width = f.w + 'px'; img.style.height = f.h + 'px';
   img.style.transform = 'translate(-50%,-50%)';
-  const src = '/img/view/' + enc(name);
-  if (img.getAttribute('src') !== src) img.src = src;
+  if (el.dataset.shown === name) return;          // 이미 이 사진을 보여주는 중
+  el.dataset.shown = name;
+  const v = imgCache.get(viewURL(name));
+  if (v && v.ok) { img.src = v.im.src; return; }  // 고화질이 이미 있음
+  img.removeAttribute('src');                     // 예전 사진을 즉시 지움
+  img.src = thumbURL(name);                       // 같은 사진의 썸네일 먼저 (고화질은 prefetch 가 받아오면 onViewReady 로 교체)
 }
 function renderAllSlides() {
   z = { s: 1, x: 0, y: 0 };
@@ -265,8 +291,19 @@ function renderAllSlides() {
   placeSlides(); track.style.transition = ''; track.style.transform = '';
   prefetch(); updateUI();
 }
+let pfTimer = null;
 function prefetch() {
-  [2, -2, 3].forEach((d) => { const n = list[idx + d]; if (n) new Image().src = '/img/view/' + enc(n); });
+  const want = new Set(), n0 = list[idx];
+  for (let d = -6; d <= 6; d++) { const n = list[idx + d]; if (n) want.add(thumbURL(n)); }
+  if (n0) want.add(viewURL(n0));
+  const near = [1, 2, -1].map((d) => list[idx + d]).filter(Boolean).map(viewURL);
+  near.forEach((u) => want.add(u));
+  // 지나간 사진의 아직 안 끝난 다운로드는 취소
+  for (const [u, c] of imgCache) if (!c.ok && !want.has(u)) { c.im.onload = null; c.im.src = ''; imgCache.delete(u); }
+  if (n0) preload(viewURL(n0));                   // 지금 사진 고화질 먼저
+  want.forEach((u) => { if (u.startsWith('/img/thumb/')) preload(u); });
+  clearTimeout(pfTimer);                          // 넘기기를 잠깐 멈추면 앞뒤 고화질
+  pfTimer = setTimeout(() => near.forEach(preload), 350);
 }
 function layoutAll() {
   W = stage.clientWidth; H = stage.clientHeight;
