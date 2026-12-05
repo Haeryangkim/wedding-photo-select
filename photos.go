@@ -31,9 +31,14 @@ type Photo struct {
 	Orient int    `json:"orient"`
 }
 
-var sizes = map[string]struct{ edge, quality int }{
-	"view":  {2400, 85},
-	"thumb": {480, 80},
+// 휴대폰에서 넘겨보기용 "view" 는 1600px 로 가볍게 (확대하면 원본을 불러옴).
+// 크기가 바뀌면 폴더 이름도 바꿔서 예전 캐시가 섞이지 않게 한다.
+var sizes = map[string]struct {
+	edge, quality int
+	dir           string
+}{
+	"view":  {1600, 80, "view-1600"},
+	"thumb": {480, 80, "thumb"},
 }
 
 type Library struct {
@@ -54,8 +59,9 @@ type Library struct {
 func newLibrary(dir, cache string) *Library {
 	l := &Library{dir: dir, cache: cache, byName: map[string]Photo{},
 		genLocks: map[string]*sync.Mutex{}, kick: make(chan struct{}, 1)}
-	os.MkdirAll(filepath.Join(cache, "view"), 0o755)
-	os.MkdirAll(filepath.Join(cache, "thumb"), 0o755)
+	for _, sz := range sizes {
+		os.MkdirAll(filepath.Join(cache, sz.dir), 0o755)
+	}
 	l.loadIndex()
 	l.Rescan()
 	return l
@@ -117,6 +123,7 @@ func (l *Library) Rescan() int {
 			for k := range sizes {
 				os.Remove(l.cachePath(k, e.Name()))
 			}
+			os.Remove(l.legacyViewPath(e.Name()))
 		}
 		list = append(list, p)
 	}
@@ -156,7 +163,12 @@ func (l *Library) Get(name string) (Photo, bool) {
 func (l *Library) Path(name string) string { return filepath.Join(l.dir, name) }
 
 func (l *Library) cachePath(kind, name string) string {
-	return filepath.Join(l.cache, kind, strings.TrimSuffix(name, filepath.Ext(name))+".jpg")
+	return filepath.Join(l.cache, sizes[kind].dir, strings.TrimSuffix(name, filepath.Ext(name))+".jpg")
+}
+
+// legacyViewPath: 예전 버전이 만든 2400px 미리보기 (이미 회전 적용됨). 있으면 원본 대신 이걸로 가볍게 만든다.
+func (l *Library) legacyViewPath(name string) string {
+	return filepath.Join(l.cache, "view", strings.TrimSuffix(name, filepath.Ext(name))+".jpg")
 }
 
 func (l *Library) hasCache(name string) bool {
@@ -206,12 +218,13 @@ func (l *Library) warm() {
 	}
 	l.working.Store(true)
 	defer l.working.Store(false)
-	workers := runtime.NumCPU() / 2
-	if workers < 2 {
-		workers = 2
+	// 다른 작업을 방해하지 않도록 CPU 의 1/4, 최대 4개만 사용
+	workers := runtime.NumCPU() / 4
+	if workers < 1 {
+		workers = 1
 	}
-	if workers > 8 {
-		workers = 8
+	if workers > 4 {
+		workers = 4
 	}
 	log.Printf("미리보기 이미지 생성 중: %d장 (처음 한 번만)", len(todo))
 	start := time.Now()
@@ -256,18 +269,26 @@ func (l *Library) Derivative(kind, name string) (string, error) {
 		return dst, nil
 	}
 	p, _ := l.Get(name)
-	img, err := decodeFile(l.Path(name))
-	if err != nil {
-		log.Printf("이미지 처리 실패 %s: %v", name, err)
-		img = placeholder()
+	var view image.Image
+	if legacy, err := decodeFile(l.legacyViewPath(name)); err == nil {
+		view = resize(legacy, sizes["view"].edge) // 2400px 미리보기에서 (가볍고 빠름)
+	} else {
+		img, err := decodeFile(l.Path(name))
+		if err != nil {
+			log.Printf("이미지 처리 실패 %s: %v", name, err)
+			img = placeholder()
+		}
+		view = orient(resize(img, sizes["view"].edge), p.Orient)
 	}
-	view := orient(resize(img, sizes["view"].edge), p.Orient)
-	if err := saveJPEG(l.cachePath("view", name), view, sizes["view"].quality); err != nil {
-		return "", err
+	if _, err := os.Stat(l.cachePath("view", name)); err != nil {
+		if err := saveJPEG(l.cachePath("view", name), view, sizes["view"].quality); err != nil {
+			return "", err
+		}
 	}
-	thumb := resize(view, sizes["thumb"].edge)
-	if err := saveJPEG(l.cachePath("thumb", name), thumb, sizes["thumb"].quality); err != nil {
-		return "", err
+	if _, err := os.Stat(l.cachePath("thumb", name)); err != nil {
+		if err := saveJPEG(l.cachePath("thumb", name), resize(view, sizes["thumb"].edge), sizes["thumb"].quality); err != nil {
+			return "", err
+		}
 	}
 	return dst, nil
 }
