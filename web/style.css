@@ -81,6 +81,9 @@ button.danger { color: #ff8a8a; }
 .final .cnt { font-size: 11px; color: var(--muted); }
 .final.on { background: var(--accent); border-color: var(--accent); }
 .final.on .cnt { color: #fff; }
+.final2 { width: 70px; }
+.final2.on { background: #b8860b; border-color: #e0b13a; }
+@media (max-width: 420px) { .final { width: 62px; } .final2 { width: 56px; } .final .lbl { font-size: 10px; } }
 
 /* grid */
 #grid { background: var(--bg); }

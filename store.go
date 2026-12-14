@@ -112,7 +112,9 @@ func (s *ConfigStore) saveLocked() error {
 type storeData struct {
 	Scores map[string]map[string]int `json:"scores"` // photo -> personID -> 1..5
 	Finals map[string]string         `json:"finals"` // photo -> personID who picked it
-	WC     map[string]*wcData        `json:"wc"`     // personID -> 이상형 월드컵 기록 (사람마다 따로)
+	// 최최종셀렉: 최종셀렉 중에서 다시 고른 것 (항상 Finals 의 부분집합)
+	Finals2 map[string]string  `json:"finals2"`
+	WC      map[string]*wcData `json:"wc"` // personID -> 이상형 월드컵 기록 (사람마다 따로)
 }
 
 type wcData struct {
@@ -221,6 +223,9 @@ func loadStore(path string) (*Store, error) {
 	if s.d.Finals == nil {
 		s.d.Finals = map[string]string{}
 	}
+	if s.d.Finals2 == nil {
+		s.d.Finals2 = map[string]string{}
+	}
 	if s.d.WC == nil {
 		s.d.WC = map[string]*wcData{}
 	}
@@ -230,7 +235,7 @@ func loadStore(path string) (*Store, error) {
 func (s *Store) Snapshot() storeData {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := storeData{Scores: map[string]map[string]int{}, Finals: map[string]string{}}
+	out := storeData{Scores: map[string]map[string]int{}, Finals: map[string]string{}, Finals2: map[string]string{}}
 	for p, m := range s.d.Scores {
 		mm := map[string]int{}
 		for k, v := range m {
@@ -240,6 +245,9 @@ func (s *Store) Snapshot() storeData {
 	}
 	for p, u := range s.d.Finals {
 		out.Finals[p] = u
+	}
+	for p, u := range s.d.Finals2 {
+		out.Finals2[p] = u
 	}
 	out.WC = map[string]*wcData{}
 	for person, w := range s.d.WC {
@@ -278,8 +286,34 @@ func (s *Store) SetFinal(photo, person string, on bool) error {
 		s.d.Finals[photo] = person
 	} else {
 		delete(s.d.Finals, photo)
+		delete(s.d.Finals2, photo) // 최종에서 빠지면 최최종에서도 빠진다
 	}
 	return s.saveLocked()
+}
+
+// SetFinal2 toggles 최최종셀렉. 최최종에 넣으면 최종셀렉에도 들어간다.
+func (s *Store) SetFinal2(photo, person string, on bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if on {
+		s.d.Finals2[photo] = person
+		if _, ok := s.d.Finals[photo]; !ok {
+			s.d.Finals[photo] = person
+		}
+	} else {
+		delete(s.d.Finals2, photo)
+	}
+	return s.saveLocked()
+}
+
+// ClearFinals2 empties only the 최최종셀렉 list (최종셀렉 stays).
+func (s *Store) ClearFinals2() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.backupLocked("clear-finals2")
+	n := len(s.d.Finals2)
+	s.d.Finals2 = map[string]string{}
+	return n, s.saveLocked()
 }
 
 // ---- 초기화 / 일괄 변경 (변경 전에 항상 백업을 남긴다)
@@ -327,6 +361,7 @@ func (s *Store) ClearFinals() (int, error) {
 	s.backupLocked("clear-finals")
 	n := len(s.d.Finals)
 	s.d.Finals = map[string]string{}
+	s.d.Finals2 = map[string]string{}
 	return n, s.saveLocked()
 }
 
@@ -341,6 +376,11 @@ func (s *Store) SetFinals(photos []string, person string, replace bool) error {
 	for _, p := range photos {
 		if _, ok := s.d.Finals[p]; !ok {
 			s.d.Finals[p] = person
+		}
+	}
+	for p := range s.d.Finals2 {
+		if _, ok := s.d.Finals[p]; !ok {
+			delete(s.d.Finals2, p)
 		}
 	}
 	return s.saveLocked()
@@ -376,6 +416,9 @@ func (s *Store) RestoreLatest() (string, error) {
 	}
 	if d.Finals == nil {
 		d.Finals = map[string]string{}
+	}
+	if d.Finals2 == nil {
+		d.Finals2 = map[string]string{}
 	}
 	if d.WC == nil {
 		d.WC = map[string]*wcData{}

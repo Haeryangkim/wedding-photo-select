@@ -25,7 +25,7 @@
 <!-- viewer -->
 <section id="viewer" class="screen hidden">
   <header class="topbar">
-    <button id="btnGrid" class="icon" title="목록 (G)">▦</button>
+    <button id="btnGrid" class="icon" title="목록 (L)">▦</button>
     <div class="center">
       <div id="counter">0 / 0</div>
       <div id="fname" class="muted small"></div>
@@ -46,6 +46,11 @@
       <span class="heart">♡</span>
       <span class="lbl">최종셀렉</span>
       <span id="finalCount" class="cnt">0</span>
+    </button>
+    <button id="btnFinal2" class="final final2" title="최최종셀렉 (G)">
+      <span class="heart">♔</span>
+      <span class="lbl">최최종</span>
+      <span id="final2Count" class="cnt">0</span>
     </button>
   </footer>
 </section>
@@ -109,11 +114,12 @@
     <h2>필터</h2>
     <label class="lab">누구 점수 기준</label>
     <div id="fBasis" class="seg wrap"></div>
-    <label class="lab">최소 점수 <b id="fMinLbl"></b></label>
+    <label class="lab">점수 (여러 개 선택 가능) <b id="fMinLbl"></b></label>
     <div id="fMin" class="seg"></div>
     <label class="lab">기타</label>
     <div class="seg wrap">
       <button data-opt="finalOnly" class="tog">♥ 최종셀렉만</button>
+      <button data-opt="final2Only" class="tog">👑 최최종셀렉만</button>
       <button data-opt="unrated" class="tog">내가 아직 안 본 것만</button>
     </div>
     <label class="lab">이상형 월드컵 픽 (사람마다 따로 저장돼요)</label>
@@ -131,6 +137,7 @@
     <h2>메뉴</h2>
     <div id="stats" class="stats"></div>
     <button id="mDownload" class="primary block">⬇ 최종셀렉 원본 다운로드 (zip)</button>
+    <button id="mDownload2" class="block">⬇ 최최종셀렉 원본 다운로드 (zip)</button>
     <button id="mOrig" class="block">⬇ 지금 사진 원본 받기</button>
     <button id="mWC" class="block">🏆 이상형 월드컵으로 고르기</button>
     <button id="mReset" class="block">↺ 초기화…</button>
@@ -146,6 +153,7 @@
     <h2>초기화</h2>
     <p class="muted small">초기화하기 전 상태는 자동으로 백업돼요 (관리 화면에서 되돌리기 가능).<br>상대방 점수는 여기서 지울 수 없어요.</p>
     <button id="rMine" class="block">내 점수 모두 지우기</button>
+    <button id="rFinals2" class="block">👑 최최종셀렉 비우기</button>
     <button id="rFinals" class="block">♥ 최종셀렉 비우기</button>
     <button id="rWC" class="block">내 이상형 월드컵 기록 지우기</button>
     <button class="block" data-close>취소</button>
@@ -191,9 +199,10 @@
       <li>아래 별(1~5점)은 <b>내 점수</b>만 바꿀 수 있고, 상대 점수는 같이 보여요</li>
       <li>같은 별을 한 번 더 누르면 점수 취소</li>
       <li><b>♥ 최종셀렉</b>은 둘이 함께 쓰는 목록 (스튜디오에 보낼 사진)</li>
-      <li>⚲ 필터로 "신부 4점 이상", "둘 다 3점 이상" 같은 조건만 넘겨보기</li>
+      <li><b>👑 최최종</b>은 최종셀렉 중에서 다시 고른 것 (켜면 최종셀렉에도 자동으로 들어가요)</li>
+      <li>⚲ 필터로 "신부 4점만", "둘 다 3·4·5점만" 같은 조건만 넘겨보기</li>
       <li>🏆 <b>이상형 월드컵</b>: 두 장 중 하나를 계속 고르면 원하는 장수만 남겨줘요. 사람마다 따로 저장되고, 별 옆에 사진별 <b>몇 승 몇 패</b>인지 보여요 (PC: ← → 로 선택, Backspace 되돌리기)</li>
-      <li>PC: ← → 이동, 1~5 점수, 0 취소, F 최종셀렉, G 목록</li>
+      <li>PC: ← → 이동, 1~5 점수, 0 취소, F 최종셀렉, G 최최종, L 목록</li>
     </ul>
     <button class="block primary" data-close>닫기</button>
   </div>

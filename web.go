@@ -240,10 +240,10 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			out[i] = map[string]any{"name": ph.Name, "w": ph.W, "h": ph.H}
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"photos": out, "scores": s.Scores, "finals": s.Finals, "wc": s.WC})
+		writeJSON(w, 200, map[string]any{"photos": out, "scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
 	case p == "/api/state":
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "wc": s.WC, "count": len(a.photos.List())})
+		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC, "count": len(a.photos.List())})
 	case p == "/api/score" && r.Method == http.MethodPost:
 		var b struct {
 			Photo string
@@ -263,8 +263,8 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			return
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "wc": s.WC})
-	case p == "/api/final" && r.Method == http.MethodPost:
+		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
+	case (p == "/api/final" || p == "/api/final2") && r.Method == http.MethodPost:
 		var b struct {
 			Photo string
 			On    bool
@@ -277,12 +277,16 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			writeJSON(w, 404, map[string]any{"error": "사진 없음"})
 			return
 		}
-		if err := a.store.SetFinal(b.Photo, user, b.On); err != nil {
+		set := a.store.SetFinal
+		if p == "/api/final2" {
+			set = a.store.SetFinal2
+		}
+		if err := set(b.Photo, user, b.On); err != nil {
 			writeJSON(w, 500, map[string]any{"error": err.Error()})
 			return
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "wc": s.WC})
+		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
 	case p == "/api/reset" && r.Method == http.MethodPost:
 		// 셀렉 화면에서 하는 초기화: 내 점수 또는 (공용) 최종셀렉만. 상대 점수는 지울 수 없다.
 		var b struct{ What string }
@@ -297,6 +301,8 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			n, err = a.store.ResetScores(user)
 		case "finals":
 			n, err = a.store.ClearFinals()
+		case "finals2":
+			n, err = a.store.ClearFinals2()
 		case "my-wc":
 			err = a.store.ResetWC(user)
 		default:
@@ -308,7 +314,7 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			return
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"removed": n, "scores": s.Scores, "finals": s.Finals, "wc": s.WC})
+		writeJSON(w, 200, map[string]any{"removed": n, "scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
 	case p == "/api/wc/match" && r.Method == http.MethodPost:
 		var b struct {
 			Winner, Loser string
@@ -360,7 +366,7 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			return
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"changed": n, "scores": s.Scores, "finals": s.Finals, "wc": s.WC})
+		writeJSON(w, 200, map[string]any{"changed": n, "scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
 	case p == "/api/finals-bulk" && r.Method == http.MethodPost:
 		// 이상형 월드컵 결과 반영
 		var b struct {
@@ -382,7 +388,7 @@ func (h *handler) authed(w http.ResponseWriter, r *http.Request, user string) {
 			return
 		}
 		s := a.store.Snapshot()
-		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "wc": s.WC})
+		writeJSON(w, 200, map[string]any{"scores": s.Scores, "finals": s.Finals, "finals2": s.Finals2, "wc": s.WC})
 	case p == "/api/download-finals":
 		h.downloadFinals(w, r)
 	case strings.HasPrefix(p, "/img/"):
@@ -429,14 +435,18 @@ func (h *handler) downloadFinals(w http.ResponseWriter, r *http.Request) {
 	a := h.app
 	c := a.cfg.Get()
 	s := a.store.Snapshot()
+	set, label := s.Finals, "최종셀렉"
+	if r.URL.Query().Get("which") == "2" {
+		set, label = s.Finals2, "최최종셀렉"
+	}
 	var names []string
 	for _, p := range a.photos.List() {
-		if _, ok := s.Finals[p.Name]; ok {
+		if _, ok := set[p.Name]; ok {
 			names = append(names, p.Name)
 		}
 	}
 	if len(names) == 0 {
-		writeJSON(w, 400, map[string]any{"error": "최종셀렉된 사진이 없습니다"})
+		writeJSON(w, 400, map[string]any{"error": label + "된 사진이 없습니다"})
 		return
 	}
 	nameOf := func(id string) string {
@@ -446,8 +456,8 @@ func (h *handler) downloadFinals(w http.ResponseWriter, r *http.Request) {
 		return id
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s 최종셀렉 %d장 (%s)\r\n\r\n파일명\t%s\t%s\t고른 사람\r\n",
-		c.DisplayTitle(), len(names), time.Now().Format("2006-01-02 15:04"), c.People[0].Name, c.People[1].Name)
+	fmt.Fprintf(&sb, "%s %s %d장 (%s)\r\n\r\n파일명\t%s\t%s\t고른 사람\t최최종\r\n",
+		c.DisplayTitle(), label, len(names), time.Now().Format("2006-01-02 15:04"), c.People[0].Name, c.People[1].Name)
 	for _, n := range names {
 		sc := s.Scores[n]
 		g := func(id string) string {
@@ -456,14 +466,18 @@ func (h *handler) downloadFinals(w http.ResponseWriter, r *http.Request) {
 			}
 			return "-"
 		}
-		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\r\n", n, g(c.People[0].ID), g(c.People[1].ID), nameOf(s.Finals[n]))
+		f2 := ""
+		if _, ok := s.Finals2[n]; ok {
+			f2 = "O"
+		}
+		fmt.Fprintf(&sb, "%s\t%s\t%s\t%s\t%s\r\n", n, g(c.People[0].ID), g(c.People[1].ID), nameOf(s.Finals[n]), f2)
 	}
-	fname := fmt.Sprintf("최종셀렉_%d장_%s.zip", len(names), time.Now().Format("20060102"))
+	fname := fmt.Sprintf("%s_%d장_%s.zip", label, len(names), time.Now().Format("20060102"))
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(fname))
 	zw := zip.NewWriter(w)
 	defer zw.Close()
-	if f, err := zw.CreateHeader(&zip.FileHeader{Name: "최종셀렉_목록.txt", Method: zip.Deflate, Modified: time.Now()}); err == nil {
+	if f, err := zw.CreateHeader(&zip.FileHeader{Name: label + "_목록.txt", Method: zip.Deflate, Modified: time.Now()}); err == nil {
 		io.WriteString(f, sb.String())
 	}
 	for _, n := range names {

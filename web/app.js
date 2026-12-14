@@ -5,10 +5,10 @@ const enc = encodeURIComponent;
 
 let ME = null, USERS = [], OTHER = null, NAMES = {}, LOCAL = false;
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let PHOTOS = [], BY = {}, SCORES = {}, FINALS = {};
+let PHOTOS = [], BY = {}, SCORES = {}, FINALS = {}, FINALS2 = {};
 let list = [];          // filtered photo names (snapshot)
 let idx = 0;
-let filter = { basis: 'any', min: 0, finalOnly: false, unrated: false, wcPick: '' };
+let filter = { basis: 'any', stars: [], finalOnly: false, final2Only: false, unrated: false, wcPick: '' };
 let draft = null;       // filter being edited in the sheet
 
 // ------------------------------------------------------------------ api
@@ -23,7 +23,7 @@ async function api(path, body) {
 }
 let WCD = {}, PICKS = {};   // 이상형 월드컵: 사람별 {stats:{photo:[승,패]}, picks:[...]}
 function applyState(s) {
-  SCORES = s.scores || {}; FINALS = s.finals || {}; WCD = s.wc || {};
+  SCORES = s.scores || {}; FINALS = s.finals || {}; FINALS2 = s.finals2 || {}; WCD = s.wc || {};
   PICKS = Object.fromEntries(Object.entries(WCD).map(([u, w]) => [u, new Set(w.picks || [])]));
 }
 const wl = (u, n) => ((WCD[u] || {}).stats || {})[n];
@@ -43,6 +43,7 @@ async function boot() {
   PHOTOS = data.photos; BY = Object.fromEntries(PHOTOS.map((p) => [p.name, p]));
   applyState(data);
   try { Object.assign(filter, JSON.parse(localStorage.getItem('ws.filter.' + ME) || '{}')); } catch {}
+  filter = normFilter(filter);
   buildScoreRows();
   rebuildList(localStorage.getItem('ws.cur.' + ME));
   showScreen('viewer');
@@ -74,18 +75,28 @@ const BASIS = () => [
 function passes(name, f) {
   const sc = SCORES[name] || {};
   if (f.finalOnly && !FINALS[name]) return false;
+  if (f.final2Only && !FINALS2[name]) return false;
   if (f.unrated && sc[ME]) return false;
   if (f.wcPick && !(PICKS[f.wcPick] && PICKS[f.wcPick].has(name))) return false;
-  if (!f.min) return true;
-  const a = sc[USERS[0]] || 0, b = sc[USERS[1]] || 0;
+  if (!f.stars.length) return true;
+  const a = sc[USERS[0]] || 0, b = sc[USERS[1]] || 0, ok = (v) => f.stars.includes(v);
   switch (f.basis) {
-    case 'both': return a >= f.min && b >= f.min;
-    case 'any': return a >= f.min || b >= f.min;
-    case 'avg': { const v = [a, b].filter(Boolean); return v.length > 0 && v.reduce((x, y) => x + y) / v.length >= f.min; }
-    default: return (sc[f.basis] || 0) >= f.min;
+    case 'both': return ok(a) && ok(b);
+    case 'any': return ok(a) || ok(b);
+    case 'avg': { const v = [a, b].filter(Boolean); return v.length > 0 && ok(Math.round(v.reduce((x, y) => x + y) / v.length)); }
+    default: return ok(sc[f.basis] || 0);
   }
 }
-function filterActive(f) { return f.min > 0 || f.finalOnly || f.unrated || !!f.wcPick; }
+// 점수 필터: stars = 정확히 이 점수들만 (복수 선택). 예전 저장값 min(N점 이상)은 N~5점으로 바꿔요.
+function normFilter(f) {
+  f = { ...f };
+  if (!Array.isArray(f.stars)) f.stars = f.min ? [1, 2, 3, 4, 5].filter((v) => v >= f.min) : [];
+  delete f.min;
+  f.stars = [...new Set(f.stars.map(Number))].filter((v) => v >= 1 && v <= 5).sort();
+  return f;
+}
+function starsLabel(st) { return st.join('·') + '점만'; }
+function filterActive(f) { return f.stars.length > 0 || f.finalOnly || f.final2Only || f.unrated || !!f.wcPick; }
 function rebuildList(keepName) {
   list = PHOTOS.map((p) => p.name).filter((n) => passes(n, filter));
   let i = keepName ? list.indexOf(keepName) : -1;
@@ -102,15 +113,16 @@ function rebuildList(keepName) {
 function filterLabel(f) {
   if (!filterActive(f)) return '전체';
   const parts = [];
-  if (f.min) parts.push(`${(BASIS().find((b) => b[0] === f.basis) || [0, f.basis])[1]} ${f.min}점↑`);
+  if (f.stars.length) parts.push(`${(BASIS().find((b) => b[0] === f.basis) || [0, f.basis])[1]} ${starsLabel(f.stars)}`);
   if (f.finalOnly) parts.push('♥만');
+  if (f.final2Only) parts.push('👑만');
   if (f.unrated) parts.push('안 본 것');
   if (f.wcPick) parts.push(`🏆${NAMES[f.wcPick]} 픽`);
   return parts.join(' · ');
 }
 
 function openFilter() {
-  draft = { ...filter };
+  draft = normFilter(filter);
   const basis = $('#fBasis'); basis.innerHTML = '';
   BASIS().forEach(([k, label]) => {
     const b = document.createElement('button'); b.textContent = label; b.dataset.k = k;
@@ -119,8 +131,12 @@ function openFilter() {
   });
   const mn = $('#fMin'); mn.innerHTML = '';
   [0, 1, 2, 3, 4, 5].forEach((v) => {
-    const b = document.createElement('button'); b.textContent = v ? v + '↑' : '전체'; b.dataset.v = v;
-    b.onclick = () => { draft.min = v; drawFilter(); };
+    const b = document.createElement('button'); b.textContent = v ? v + '★' : '전체'; b.dataset.v = v;
+    b.onclick = () => {
+      if (!v) draft.stars = [];
+      else draft.stars = draft.stars.includes(v) ? draft.stars.filter((x) => x !== v) : [...draft.stars, v].sort();
+      drawFilter();
+    };
     mn.appendChild(b);
   });
   $$('#filterSheet .tog').forEach((b) => { b.onclick = () => { draft[b.dataset.opt] = !draft[b.dataset.opt]; drawFilter(); }; });
@@ -134,10 +150,10 @@ function openFilter() {
 }
 function drawFilter() {
   $$('#fBasis button').forEach((b) => b.classList.toggle('on', b.dataset.k === draft.basis));
-  $$('#fMin button').forEach((b) => b.classList.toggle('on', +b.dataset.v === draft.min));
+  $$('#fMin button').forEach((b) => { const v = +b.dataset.v; b.classList.toggle('on', v ? draft.stars.includes(v) : !draft.stars.length); });
   $$('#filterSheet .tog').forEach((b) => b.classList.toggle('on', !!draft[b.dataset.opt]));
   $$('#fWC button').forEach((b) => b.classList.toggle('on', b.dataset.k === (draft.wcPick || '')));
-  $('#fMinLbl').textContent = draft.min ? `${draft.min}점 이상` : '';
+  $('#fMinLbl').textContent = draft.stars.length ? starsLabel(draft.stars) : '';
   const n = PHOTOS.filter((p) => passes(p.name, draft)).length;
   $('#fPreview').textContent = `(${n}장)`;
 }
@@ -147,7 +163,7 @@ $('#fApply').onclick = () => {
   if (!$('#grid').classList.contains('hidden')) renderGrid();
   toast(filterLabel(filter) + ` · ${list.length}장`);
 };
-$('#fReset').onclick = () => { draft = { basis: 'any', min: 0, finalOnly: false, unrated: false, wcPick: '' }; drawFilter(); };
+$('#fReset').onclick = () => { draft = { basis: 'any', stars: [], finalOnly: false, final2Only: false, unrated: false, wcPick: '' }; drawFilter(); };
 
 // ------------------------------------------------------------------ score UI
 function starRow(user, mine) {
@@ -185,7 +201,11 @@ function updateUI() {
   $('#btnFinal').classList.toggle('on', fin);
   $('#btnFinal .heart').textContent = fin ? '♥' : '♡';
   $('#finalCount').textContent = `${Object.keys(FINALS).length}장`;
-  slides.forEach((s) => { const b = s.querySelector('.badge'); b.textContent = FINALS[s.dataset.name] ? '♥' : ''; });
+  const fin2 = !!(name && FINALS2[name]);
+  $('#btnFinal2').classList.toggle('on', fin2);
+  $('#btnFinal2 .heart').textContent = fin2 ? '👑' : '♔';
+  $('#final2Count').textContent = `${Object.keys(FINALS2).length}장`;
+  slides.forEach((s) => { const b = s.querySelector('.badge'); b.textContent = finMark(s.dataset.name); });
   if (name) localStorage.setItem('ws.cur.' + ME, name);
 }
 async function setScore(n) {
@@ -200,13 +220,25 @@ async function setScore(n) {
 async function toggleFinal() {
   const name = list[idx]; if (!name) return;
   const on = !FINALS[name];
-  if (on) FINALS[name] = ME; else delete FINALS[name];
+  if (on) FINALS[name] = ME; else { delete FINALS[name]; delete FINALS2[name]; }
   updateUI();
   toast(on ? `♥ 최종셀렉 (${Object.keys(FINALS).length}장)` : '최종셀렉 해제');
   try { applyState(await api('/api/final', { photo: name, on })); updateUI(); }
   catch (e) { toast('저장 실패: ' + e.message); }
 }
 $('#btnFinal').onclick = toggleFinal;
+// 최최종셀렉: 최종셀렉 중에서 다시 고른 것. 켜면 최종셀렉에도 들어가요.
+async function toggleFinal2() {
+  const name = list[idx]; if (!name) return;
+  const on = !FINALS2[name];
+  if (on) { FINALS2[name] = ME; if (!FINALS[name]) FINALS[name] = ME; } else delete FINALS2[name];
+  updateUI();
+  toast(on ? `👑 최최종셀렉 (${Object.keys(FINALS2).length}장)` : '최최종셀렉 해제');
+  try { applyState(await api('/api/final2', { photo: name, on })); updateUI(); }
+  catch (e) { toast('저장 실패: ' + e.message); }
+}
+$('#btnFinal2').onclick = toggleFinal2;
+function finMark(n) { return FINALS2[n] ? '👑' : FINALS[n] ? '♥' : ''; }
 
 async function poll() {
   if (document.hidden || !ME) return;
@@ -486,7 +518,8 @@ document.addEventListener('keydown', (e) => {
   else if (/^[1-5]$/.test(e.key)) setScore(+e.key);
   else if (e.key === '0') { const c = (SCORES[list[idx]] || {})[ME]; if (c) setScore(c); }
   else if (e.key === 'f' || e.key === 'F' || e.key === ' ') { e.preventDefault(); toggleFinal(); }
-  else if (e.key === 'g' || e.key === 'G') openGrid();
+  else if (e.key === 'g' || e.key === 'G') { e.preventDefault(); toggleFinal2(); }
+  else if (e.key === 'l' || e.key === 'L') openGrid();
   else return;
 });
 
@@ -525,7 +558,7 @@ function renderGrid() {
     const sc = SCORES[n] || {};
     c.innerHTML = `<img loading="lazy" decoding="async" src="/img/thumb/${enc(n)}" alt="">` +
       `<span class="no">${i + 1}</span>` +
-      (FINALS[n] ? '<span class="h">♥</span>' : '') +
+      (FINALS[n] ? `<span class="h">${finMark(n)}</span>` : '') +
       `<div class="tag"><span class="a">${sc[USERS[0]] ? i0 + ' ' + sc[USERS[0]] : ''}</span>` +
       `<span class="b">${USERS[1] && sc[USERS[1]] ? i1 + ' ' + sc[USERS[1]] : ''}</span></div>`;
     c.onclick = () => openAt(i);
@@ -586,11 +619,12 @@ $('#btnFilter').onclick = $('#gridFilter').onclick = openFilter;
 function openMenu() {
   const total = PHOTOS.length;
   const cnt = (u) => Object.values(SCORES).filter((s) => s[u]).length;
-  const nf = Object.keys(FINALS).length;
+  const nf = Object.keys(FINALS).length, nf2 = Object.keys(FINALS2).length;
   $('#stats').innerHTML =
-    `<div>전체<b>${total}장</b></div><div>♥ 최종셀렉<b>${nf}장</b></div>` +
+    `<div>전체<b>${total}장</b></div><div>♥ 최종셀렉<b>${nf}장</b></div><div>👑 최최종셀렉<b>${nf2}장</b></div>` +
     USERS.map((u) => `<div>${esc(NAMES[u])} 평가<b>${cnt(u)} / ${total}</b></div>`).join('');
   $('#mDownload').textContent = `⬇ 최종셀렉 원본 다운로드 (${nf}장, zip)`;
+  $('#mDownload2').textContent = `⬇ 최최종셀렉 원본 다운로드 (${nf2}장, zip)`;
   $('#mAdmin').classList.toggle('hidden', !LOCAL);
   $('#mOrig').classList.toggle('hidden', !list[idx] || !$('#grid').classList.contains('hidden'));
   $('#menuSheet').classList.remove('hidden');
@@ -602,6 +636,10 @@ function download(url) {
 $('#mDownload').onclick = () => {
   if (!Object.keys(FINALS).length) { toast('최종셀렉된 사진이 없어요'); return; }
   download('/api/download-finals'); closeSheets(); toast('다운로드 시작… (용량이 커서 시간이 걸려요)');
+};
+$('#mDownload2').onclick = () => {
+  if (!Object.keys(FINALS2).length) { toast('최최종셀렉된 사진이 없어요'); return; }
+  download('/api/download-finals?which=2'); closeSheets(); toast('다운로드 시작… (용량이 커서 시간이 걸려요)');
 };
 $('#mOrig').onclick = () => { download('/img/orig/' + enc(list[idx]) + '?dl=1'); closeSheets(); };
 $('#mAdmin').onclick = () => { location.href = '/admin'; };
@@ -627,6 +665,8 @@ $('#mReset').onclick = () => {
   $('#rMine').textContent = `내 점수 모두 지우기 (${mine}개)`;
   $('#rFinals').textContent = `♥ 최종셀렉 비우기 (${nf}장)`;
   $('#rMine').disabled = !mine; $('#rFinals').disabled = !nf;
+  const nf2 = Object.keys(FINALS2).length;
+  $('#rFinals2').textContent = `👑 최최종셀렉 비우기 (${nf2}장)`; $('#rFinals2').disabled = !nf2;
   const nw = Object.keys(((WCD[ME] || {}).stats) || {}).length;
   $('#rWC').textContent = `내 이상형 월드컵 기록 지우기 (${nw}장)`; $('#rWC').disabled = !nw && !((WCD[ME] || {}).picks || []).length;
   closeSheets(); $('#resetSheet').classList.remove('hidden');
@@ -637,7 +677,10 @@ $('#rMine').onclick = () => confirmSheet('내 점수를 모두 지울까요?', `
 $('#rWC').onclick = () => confirmSheet('내 이상형 월드컵 기록을 지울까요?', '사진별 승패 기록과 내 월드컵 픽 목록이 지워져요. 점수와 최종셀렉은 그대로예요.', '지우기', async () => {
   const r = await api('/api/reset', { what: 'my-wc' }); applyState(r); updateUI(); toast('내 월드컵 기록을 지웠어요');
 });
-$('#rFinals').onclick = () => confirmSheet('최종셀렉을 비울까요?', '둘이 함께 쓰는 ♥ 최종셀렉 목록이 비워져요. 점수는 그대로예요.', '비우기', async () => {
+$('#rFinals2').onclick = () => confirmSheet('최최종셀렉을 비울까요?', '👑 표시만 지워지고 ♥ 최종셀렉과 점수는 그대로예요.', '비우기', async () => {
+  const r = await api('/api/reset', { what: 'finals2' }); applyState(r); updateUI(); toast(`최최종셀렉 ${r.removed}장을 비웠어요`);
+});
+$('#rFinals').onclick = () => confirmSheet('최종셀렉을 비울까요?', '둘이 함께 쓰는 ♥ 최종셀렉 목록이 비워져요 (👑 최최종셀렉도 같이). 점수는 그대로예요.', '비우기', async () => {
   const r = await api('/api/reset', { what: 'finals' }); applyState(r); updateUI(); toast(`최종셀렉 ${r.removed}장을 비웠어요`);
 });
 
@@ -774,7 +817,7 @@ function wcResult() {
   const g = $('#wcResGrid'); g.innerHTML = '';
   win.forEach((n) => {
     const c = document.createElement('div'); c.className = 'cell';
-    c.innerHTML = `<img loading="lazy" src="/img/thumb/${enc(n)}" alt="">` + (FINALS[n] ? '<span class="h">♥</span>' : '');
+    c.innerHTML = `<img loading="lazy" src="/img/thumb/${enc(n)}" alt="">` + (FINALS[n] ? `<span class="h">${finMark(n)}</span>` : '');
     c.onclick = () => openLightbox(n); g.appendChild(c);
   });
   $('#wcAdd').onclick = async () => {
@@ -790,7 +833,7 @@ function wcResult() {
 function wcFinish() { localStorage.removeItem(wcKey()); WC = null; showScreen('viewer'); layoutAll(); renderAllSlides(); }
 $('#wcClose').onclick = wcFinish;
 $('#wcShowPicks').onclick = () => {   // 내 픽만 필터로 보기
-  filter = { basis: 'any', min: 0, finalOnly: false, unrated: false, wcPick: ME };
+  filter = { basis: 'any', stars: [], finalOnly: false, final2Only: false, unrated: false, wcPick: ME };
   localStorage.setItem('ws.filter.' + ME, JSON.stringify(filter));
   localStorage.removeItem(wcKey()); WC = null; showScreen('viewer'); rebuildList(); layoutAll(); toast(`🏆 ${NAMES[ME]} 픽만 보는 중 · 필터에서 해제`);
 };
